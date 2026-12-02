@@ -8,21 +8,33 @@
 #include <string.h>
 #include <iostream>
 #include <string>
+#include <sstream>
 struct sockaddr_in addr;
 
 void send_404(int client_fd){
     std::string not_found = 
-    "HTTP/1.1 404 Not Found \r\n"
+    "HTTP/1.1 404 Not Found\r\n"
     "Content-Type: text/plain\r\n"
-    "Content-Length:9\r\n"
+    "Content-Length: 9\r\n"
     "Connection: close\r\n"
     "\r\n"
     "Not Found";
     write(client_fd, not_found.c_str(), not_found.size());
 }
 
+void send_400(int client_fd){
+    std::string bad_request = 
+    "HTTP/1.1 400 Bad Request\r\n"
+    "Content-Type: text/plain\r\n"
+    "Content-Length: 11\r\n"
+    "Connection: close\r\n"
+    "\r\n"
+    "Bad Request";
+    write(client_fd, bad_request.c_str(), bad_request.size());
+}
+
 void serve_file(int client_fd, std::string filename, std::string content_type){
-    int file_fd = open(filename.c_str(), O_RDONLY);
+    int file_fd = open(filename.c_str() , O_RDONLY);
     if(file_fd < 0){
         perror("open failed");
         send_404(client_fd);
@@ -52,6 +64,7 @@ void serve_file(int client_fd, std::string filename, std::string content_type){
 
 int main(){
     int server_fd = socket(AF_INET, SOCK_STREAM, 0);
+    
     if(server_fd < 0){
         perror("socket failed");
         return 1;
@@ -78,18 +91,48 @@ int main(){
     
     while(true){
         int client_fd = accept(server_fd, NULL, NULL);
+        if(client_fd < 0){
+            perror("accept failed");
+            continue;
+        }
         char buffer[4096];
         int bytes_read = read(client_fd, buffer, sizeof(buffer)-1);
+        if(bytes_read <= 0){
+            perror("read failed");
+            close(client_fd);
+            continue;
+        }
+
         buffer[bytes_read] ='\0';
         std::string request(buffer);
         std::cout<<request<<'\n';
-        if (request.starts_with("GET / "))
-            serve_file(client_fd, "index.html", "text/html; charset=utf-8");
-        else if(request.starts_with("GET /cat.jpg "))
-            serve_file(client_fd, "cat.jpg", "image/jpeg");
-        else
-            send_404(client_fd);
+        std::istringstream stream(request);
+        std::string method;
+        std::string path;
+        stream >> method >> path;
+
+        if(method != "GET"){
+            send_400(client_fd);
+            close(client_fd);
+            continue;
+        }
+
+        if(path.find("..") != std::string::npos || path[0] != '/'){
+            send_400(client_fd);
+            close(client_fd);
+            continue;
+        }
+
         
+        size_t q_pos = path.find('?');
+        if(q_pos != std::string::npos)
+            path = path.substr(0, q_pos);
+        
+        if(path == "/")
+            path = "/index.html";
+       
+        path = "public" + path;
+        serve_file(client_fd, path, "text/html; charset=utf-8");
         close(client_fd);
 
     }
